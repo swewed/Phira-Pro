@@ -1,7 +1,7 @@
 //! Keep server ranks separate from the unranked, deduplicated mixed feed.
 use super::LdbItem;
 use crate::client::{recv_raw, Client, Ptr, Record};
-use anyhow::{bail, Result};
+use anyhow::Result;
 use chrono::Utc;
 use once_cell::sync::Lazy;
 use serde::Deserialize;
@@ -40,7 +40,6 @@ static CACHE: Lazy<Mutex<HashMap<CacheKey, (Instant, Vec<Record>)>>> = Lazy::new
 
 #[derive(Deserialize)]
 struct Page {
-    count: usize,
     results: Vec<Record>,
 }
 
@@ -52,23 +51,16 @@ async fn page(chart: i32, number: usize, std: bool) -> Result<Page> {
         .await?)
 }
 
-/// 拉取官服该谱面的全部记录（官服每玩家只返回一条 best）。
-async fn complete_official(chart: i32, std: bool) -> Result<Vec<Record>> {
+/// 拉取官服榜需要的记录：前 30 条足够合并出 top 20；已登录时再合并
+/// `/record/list15`（服务器会附带当前玩家在榜外的真实名次和记录）。
+/// 不能拉全量分页：热门谱面可能有数万条记录，会让官服榜超时/限流。
+async fn official_board(chart: i32, std: bool, me: Option<i32>) -> Result<Vec<Record>> {
     let first = page(chart, 1, std).await?;
-    let pages = first.count.div_ceil(30);
     let mut records = first.results;
-    // Bounded concurrency keeps both the UI thread and the server responsive.
-    for start in (2..=pages).step_by(4) {
-        let fetched = futures_util::future::try_join_all((start..=(start + 3).min(pages)).map(|number| page(chart, number, std))).await?;
-        for next in fetched {
-            if next.results.is_empty() && records.len() < first.count {
-                bail!("排行榜分页未返回完整数据，请刷新后重试");
-            }
-            records.extend(next.results);
-        }
-    }
-    if records.len() < first.count {
-        bail!("排行榜分页未返回完整数据，请刷新后重试");
+    if me.is_some() {
+        let ranked: Vec<OfficialRankedRecord> =
+            recv_raw(Client::get(format!("/record/list15/{chart}")).query(&[("std", std)])).await?.json().await?;
+        records.extend(ranked.into_iter().map(|it| it.inner));
     }
     Ok(records)
 }
@@ -247,7 +239,7 @@ pub(super) async fn load(chart: i32, mode: u8, origin: Origin, me: Option<i32>) 
         Ok(records)
     } else {
         let records = match origin {
-            Origin::Official => complete_official(chart, std).await?,
+            Origin::Official => official_board(chart, std, me).await?,
             Origin::Pro => pro_board(chart, std).await?,
         };
         let mut cache = CACHE.lock().unwrap();

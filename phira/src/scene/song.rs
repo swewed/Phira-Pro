@@ -1255,6 +1255,7 @@ impl SongScene {
                 Task::new(async move {
                     let resp = crate::client::upload_official_score(&score).await?;
                     RECORD_ID.store(resp.id, Ordering::Relaxed);
+                    leaderboard::invalidate(score.chart);
                     Ok(RecordUpdateState {
                         best: resp.new_best,
                         improvement: resp.improvement as i32,
