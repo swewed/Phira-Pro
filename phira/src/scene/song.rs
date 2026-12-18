@@ -1253,12 +1253,11 @@ impl SongScene {
             });
             let upload_fn: Option<UploadFn> = Some(Arc::new(move |score: UploadScore| {
                 Task::new(async move {
-                    let resp = crate::client::pro_upload_score(&score).await?;
-                    leaderboard::invalidate(id.unwrap_or(score.chart));
-                    RECORD_ID.store(resp.id as i32, Ordering::Relaxed);
+                    let resp = crate::client::upload_official_score(&score).await?;
+                    RECORD_ID.store(resp.id, Ordering::Relaxed);
                     Ok(RecordUpdateState {
                         best: resp.new_best,
-                        improvement: resp.improvement,
+                        improvement: resp.improvement as i32,
                     })
                 })
             }));

@@ -17,9 +17,14 @@ use crate::{get_data, get_data_mut, save_data};
 use anyhow::{anyhow, bail, Context, Result};
 use arc_swap::{ArcSwap, ArcSwapOption};
 use auth::{send_with_refresh, Session};
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use chrono::{DateTime, Utc};
 use once_cell::sync::Lazy;
-use prpr::{config::PRO_API_URL, scene::SimpleRecord};
+use prpr::{
+    config::PRO_API_URL,
+    scene::{SimpleRecord, UploadScore},
+};
 use prpr_l10n::LANG_IDENTS;
 use reqwest::{header, ClientBuilder, Method, RequestBuilder, Response, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -59,13 +64,13 @@ fn base_url(value: &str, default: &str) -> String {
     }
 }
 
-/// 当前使用的 Phira API 基础地址（登录、谱面等只读数据；成绩只上传到 Pro）。
+/// 当前使用的 Phira API 基础地址（登录、谱面与官方成绩上传）。
 /// 自建 / 私服改成 `config.api_url` 即可；改完需要重启生效。
 pub fn api_url() -> String {
     base_url(&get_data().config.api_url, DEFAULT_API_URL)
 }
 
-// —— Phira Pro：成绩固定上传到 `PRO_API_URL`，鉴权用 exchange 换来的私服 JWE。 —— //
+// —— Phira Pro：其余 Pro 数据使用 `PRO_API_URL`，鉴权用 exchange 换来的私服 JWE。 —— //
 
 /// 私服（Phira Pro）Token：由 `POST /api/v1/auth/token` 换得的 JWE 及其过期时刻。
 #[derive(Clone)]
@@ -170,22 +175,39 @@ pub async fn pro_get(path: impl AsRef<str>) -> Result<Response> {
     pro_send(client, Method::GET, path.as_ref(), None).await
 }
 
-/// 私服成绩上传的响应。
+/// 官方成绩上传响应。
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ScoreUploadResp {
-    pub id: i64,
+pub struct OfficialScoreUploadResp {
+    pub id: i32,
+    pub exp_delta: f64,
     pub new_best: bool,
-    pub improvement: i32,
+    pub improvement: u32,
+    pub new_rks: f32,
 }
 
-/// 上传一局成绩到 Phira Pro（`POST /api/v1/scores`）。
-///
-/// 使用独立连接池且不跟随重定向，避免把带鉴权的成绩体转发到别处；失败不回退官服。
-pub async fn pro_upload_score<T: Serialize>(body: &T) -> Result<ScoreUploadResp> {
-    let client = Arc::clone(&SCORE_CLIENT.load());
-    let response = pro_send(client, Method::POST, "/api/v1/scores", Some(serde_json::to_value(body)?)).await?;
-    Ok(response.json().await?)
+/// 将一局成绩上传到官方 Phira（`POST /play/upload`）。
+pub async fn upload_official_score(score: &UploadScore) -> Result<OfficialScoreUploadResp> {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Req {
+        chart: i32,
+        token: String,
+        chart_updated: Option<DateTime<Utc>>,
+    }
+    let token = STANDARD.encode(&score.official_token);
+    let resp: OfficialScoreUploadResp = recv_raw(Client::post(
+        "/play/upload",
+        &Req {
+            chart: score.chart,
+            token,
+            chart_updated: score.chart_updated.clone(),
+        },
+    ))
+    .await?
+    .json()
+    .await?;
+    Ok(resp)
 }
 
 #[derive(Deserialize)]

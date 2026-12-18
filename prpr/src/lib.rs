@@ -14,6 +14,7 @@ pub mod extensions;
 mod file_import;
 pub mod fs;
 pub mod info;
+pub(crate) mod official_token;
 pub mod input_capture;
 pub mod hotkeys;
 pub mod loading_cpu;

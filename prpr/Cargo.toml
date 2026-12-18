@@ -26,6 +26,7 @@ concat-string = "1.0.1"
 csv = "1.4.0"
 fastblur = "0.1.1"
 fast-float = "0.2.0"
+flate2 = { version = "1.0", default-features = false, features = ["rust_backend"] }
 fluent = { workspace = true }
 fluent-syntax = { workspace = true }
 glyph_brush = "0.7.12"

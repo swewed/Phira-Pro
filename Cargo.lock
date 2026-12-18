@@ -4405,6 +4405,7 @@ dependencies = [
  "csv",
  "fast-float",
  "fastblur",
+ "flate2",
  "fluent",
  "fluent-syntax",
  "glyph_brush",
