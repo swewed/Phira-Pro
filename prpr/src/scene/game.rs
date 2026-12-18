@@ -2136,7 +2136,7 @@ impl Scene for GameScene {
                                     chart_note_count: self.chart_note_count,
                                     judge_num_notes: result.num_of_notes,
                                     judge_last_time: self.judge.last_time,
-                                    nonce: rand::random::<[u8; 3]>(),
+                                    nonce: ::rand::random::<[u8; 3]>(),
                                     anticheat_u32: 0,
                                     anticheat_flag1: false,
                                     anticheat_flag2: false,
