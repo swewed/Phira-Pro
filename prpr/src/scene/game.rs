@@ -888,7 +888,6 @@ impl GameScene {
         update_fn: Option<UpdateFn>,
         save_fn: Option<SaveFn>,
     ) -> Result<Self> {
-        crate::anti_cheat::reset();
         let ending_background = background.clone();
         let background = if (config.gameplay_background_blur - 0.5).abs() > 0.0001 {
             match fs.load_file(&info.illustration).await {
@@ -2121,7 +2120,6 @@ impl Scene for GameScene {
                                     result.counts[2],
                                     result.counts[3],
                                 ];
-                                let (anticheat_u32, anticheat_flag1, anticheat_flag2) = crate::anti_cheat::snapshot();
                                 let token_input = crate::official_token::RecordInput {
                                     player: player.id,
                                     chart,
@@ -2139,9 +2137,9 @@ impl Scene for GameScene {
                                     judge_num_notes: result.num_of_notes,
                                     judge_last_time: self.judge.last_time,
                                     nonce: ::rand::random::<[u8; 3]>(),
-                                    anticheat_u32,
-                                    anticheat_flag1,
-                                    anticheat_flag2,
+                                    anticheat_u32: 0,
+                                    anticheat_flag1: false,
+                                    anticheat_flag2: false,
                                 };
                                 let official_token = crate::official_token::encode_record(&token_input);
                                 Some(UploadScore {
@@ -2446,7 +2444,6 @@ impl Scene for GameScene {
     }
 
     fn touch(&mut self, tm: &mut TimeManager, touch: &Touch) -> Result<bool> {
-        crate::anti_cheat::on_input((tm.real_time() * 1000.0) as u32);
         if let Some(editor) = &mut self.pass_rate_editor {
             let was_playing = editor.playing;
             match editor.touch(touch, tm) {
