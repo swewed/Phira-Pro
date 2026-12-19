@@ -1,3 +1,4 @@
+pub mod anti_cheat;
 pub mod audio;
 pub mod bin;
 pub mod chart_video;
