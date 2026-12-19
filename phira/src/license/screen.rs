@@ -24,7 +24,7 @@ use std::{
 static MANAGE_REQUEST: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn request_management() {
-    MANAGE_REQUEST.store(true, Ordering::Relaxed);
+    // Pro 授权服务已屏蔽，不再进入 Pro 授权管理。
 }
 
 #[derive(Clone)]
@@ -96,9 +96,7 @@ impl Gate {
                 state.auto_enter = false;
             }
         }
-        if state.task.is_none() && state.player.is_some() && state.wake <= Instant::now() {
-            state.start(Action::Status, None);
-        }
+        // Pro 授权状态轮询已屏蔽。
     }
 
     pub(crate) fn open_management(&self) -> bool {

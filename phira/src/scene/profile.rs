@@ -431,10 +431,6 @@ impl Scene for ProfileScene {
             self.web_login_task = Some(Task::new(Client::create_web_ticket()));
             return Ok(true);
         }
-        if self.btn_authorization.touch(touch, t) {
-            crate::license::request_management();
-            return Ok(true);
-        }
         if self.btn_logout.touch(touch, t) {
             crate::force_logout();
             show_message(tl!("logged-out")).ok();
@@ -598,8 +594,6 @@ impl Scene for ProfileScene {
                     r.y += r.h + 0.02;
                     if get_data().me.as_ref().is_some_and(|it| it.id == self.id) {
                         self.btn_web_login.render_text(ui, r, t, tl!("web-login"), 0.6, true);
-                        r.y += r.h + 0.02;
-                        self.btn_authorization.render_text(ui, r, t, crate::license::management_label(), 0.6, true);
                         r.y += r.h + 0.02;
                         self.btn_logout.render_text(ui, r, t, tl!("logout"), 0.6, true);
                         r.y += r.h + 0.02;

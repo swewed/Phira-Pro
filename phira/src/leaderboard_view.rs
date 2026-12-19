@@ -118,7 +118,7 @@ fn tab(ui: &mut Ui, btn: &mut DRectButton, r: Rect, t: f32, text: &str, active: 
 
 #[allow(clippy::too_many_arguments)]
 pub fn header(ui: &mut Ui, width: f32, height: f32, chart: &str, source: usize, metric: u8, t: f32, controls: &mut Controls) -> Layout {
-    let local = source == 2;
+    let local = source == 1;
     let layout = Layout::new(height, local);
     let tint = Color::new(0.035, 0.04, 0.05, 0.5);
     let opacity = |p: f32| tint.a * p * p * (3. - 2. * p);
@@ -139,18 +139,19 @@ pub fn header(ui: &mut Ui, width: f32, height: f32, chart: &str, source: usize, 
         label(ui, chart, 0.037, 0.103, 0.32, width - 0.09, semi_white(0.5));
     }
     tab(ui, &mut controls.refresh, Rect::new(width - 0.19, 0.025, 0.15, 0.062), t, &board_tl!("ldb-refresh"), false, false);
-    let w = (width - 0.09) / 3.;
-    for (i, key) in ["ldb-pro", "ldb-mixed", "ldb-local-title"].iter().enumerate() {
+    let source_w = (width - 0.09) / 2.;
+    for (i, key) in ["ldb-official-server", "ldb-local-title"].iter().enumerate() {
         tab(
             ui,
             &mut controls.sources[i],
-            Rect::new(0.035 + i as f32 * (w + 0.01), layout.sources_y, w, 0.075),
+            Rect::new(0.035 + i as f32 * (source_w + 0.01), layout.sources_y, source_w, 0.075),
             t,
             &board_tl!(*key),
             source == i,
             true,
         );
     }
+    let w = (width - 0.09) / 3.;
     if local {
         for btn in &mut controls.metrics {
             btn.invalidate();
@@ -171,7 +172,7 @@ pub fn header(ui: &mut Ui, width: f32, height: f32, chart: &str, source: usize, 
     layout
 }
 
-pub fn rank_lines(ui: &mut Ui, r: Rect, heading: &str, official: &str, pro: &str) {
+pub fn rank_lines(ui: &mut Ui, r: Rect, heading: &str, official: &str, pro: Option<&str>) {
     let accent = ui.accent();
     ui.fill_path(&r.rounded(0.014), semi_white(0.055));
     let compact = r.h < 0.12;
@@ -179,8 +180,12 @@ pub fn rank_lines(ui: &mut Ui, r: Rect, heading: &str, official: &str, pro: &str
     if !compact {
         label(ui, heading, r.x + 0.02, r.y + 0.024, 0.32, r.w - 0.04, semi_white(0.55));
     }
-    for (i, (key, value)) in [("ldb-official-server", official), ("ldb-pro-server", pro)].iter().enumerate() {
-        let y = r.y + top + (i as f32 + 0.5) * (r.h - top) / 2.;
+    let rows: Vec<(&str, &str)> = std::iter::once(("ldb-official-server", official))
+        .chain(pro.map(|it| ("ldb-pro-server", it)))
+        .collect();
+    let count = rows.len() as f32;
+    for (i, (key, value)) in rows.iter().enumerate() {
+        let y = r.y + top + (i as f32 + 0.5) * (r.h - top) / count;
         label(ui, &board_tl!(*key), r.x + 0.02, y, 0.38, r.w * 0.4, semi_white(0.75));
         ui.text(*value)
             .pos(r.right() - 0.02, y)

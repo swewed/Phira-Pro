@@ -17,14 +17,9 @@ use crate::{get_data, get_data_mut, save_data};
 use anyhow::{anyhow, bail, Context, Result};
 use arc_swap::{ArcSwap, ArcSwapOption};
 use auth::{send_with_refresh, Session};
-use base64::engine::general_purpose::STANDARD;
-use base64::Engine as _;
 use chrono::{DateTime, Utc};
 use once_cell::sync::Lazy;
-use prpr::{
-    config::PRO_API_URL,
-    scene::{SimpleRecord, UploadScore},
-};
+use prpr::{config::PRO_API_URL, scene::SimpleRecord};
 use prpr_l10n::LANG_IDENTS;
 use reqwest::{header, ClientBuilder, Method, RequestBuilder, Response, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -64,13 +59,13 @@ fn base_url(value: &str, default: &str) -> String {
     }
 }
 
-/// 当前使用的 Phira API 基础地址（登录、谱面与官方成绩上传）。
+/// 当前使用的 Phira API 基础地址（登录、谱面等只读数据；成绩只上传到 Pro）。
 /// 自建 / 私服改成 `config.api_url` 即可；改完需要重启生效。
 pub fn api_url() -> String {
     base_url(&get_data().config.api_url, DEFAULT_API_URL)
 }
 
-// —— Phira Pro：其余 Pro 数据使用 `PRO_API_URL`，鉴权用 exchange 换来的私服 JWE。 —— //
+// —— Phira Pro：成绩固定上传到 `PRO_API_URL`，鉴权用 exchange 换来的私服 JWE。 —— //
 
 /// 私服（Phira Pro）Token：由 `POST /api/v1/auth/token` 换得的 JWE 及其过期时刻。
 #[derive(Clone)]
@@ -94,6 +89,7 @@ fn current_pro_token() -> Result<String> {
 ///
 /// 需先完成官方登录（本地存有 refreshToken）；未登录时返回错误。
 pub async fn pro_exchange_token() -> Result<()> {
+    bail!("Phira Pro disabled");
     let refresh_token = get_data()
         .tokens
         .as_ref()
@@ -129,6 +125,7 @@ pub async fn pro_exchange_token() -> Result<()> {
 
 /// 确保私服 Token 可用；缺失或 30 秒内过期时重新换取。
 async fn ensure_pro_token() -> Result<()> {
+    bail!("Phira Pro disabled");
     if let Some(token) = PRO_TOKEN.load().as_ref() {
         if token.expires_at > Instant::now() + Duration::from_secs(30) {
             return Ok(());
@@ -171,43 +168,27 @@ async fn pro_send_response(client: Arc<reqwest::Client>, method: Method, path: &
 }
 
 pub async fn pro_get(path: impl AsRef<str>) -> Result<Response> {
+    bail!("Phira Pro disabled");
     let client = Arc::clone(&PRO_CLIENT.load());
     pro_send(client, Method::GET, path.as_ref(), None).await
 }
 
-/// 官方成绩上传响应。
+/// 私服成绩上传的响应。
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct OfficialScoreUploadResp {
-    pub id: i32,
-    pub exp_delta: f64,
+pub struct ScoreUploadResp {
+    pub id: i64,
     pub new_best: bool,
-    pub improvement: u32,
-    pub new_rks: f32,
+    pub improvement: i32,
 }
 
-/// 将一局成绩上传到官方 Phira（`POST /play/upload`）。
-pub async fn upload_official_score(score: &UploadScore) -> Result<OfficialScoreUploadResp> {
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Req {
-        chart: i32,
-        token: String,
-        chart_updated: Option<DateTime<Utc>>,
-    }
-    let token = STANDARD.encode(&score.official_token);
-    let resp: OfficialScoreUploadResp = recv_raw(Client::post(
-        "/play/upload",
-        &Req {
-            chart: score.chart,
-            token,
-            chart_updated: score.chart_updated.clone(),
-        },
-    ))
-    .await?
-    .json()
-    .await?;
-    Ok(resp)
+/// 上传一局成绩到 Phira Pro（`POST /api/v1/scores`）。
+///
+/// 使用独立连接池且不跟随重定向，避免把带鉴权的成绩体转发到别处；失败不回退官服。
+pub async fn pro_upload_score<T: Serialize>(body: &T) -> Result<ScoreUploadResp> {
+    let client = Arc::clone(&SCORE_CLIENT.load());
+    let response = pro_send(client, Method::POST, "/api/v1/scores", Some(serde_json::to_value(body)?)).await?;
+    Ok(response.json().await?)
 }
 
 #[derive(Deserialize)]
@@ -218,6 +199,7 @@ pub struct ChartRating {
 }
 
 pub async fn pro_chart_rating(chart: i32, signed_in: bool) -> Result<ChartRating> {
+    bail!("Phira Pro disabled");
     let path = format!("/api/v1/charts/{chart}/rating");
     let response = if signed_in {
         pro_get(format!("{path}/me")).await?
@@ -228,6 +210,7 @@ pub async fn pro_chart_rating(chart: i32, signed_in: bool) -> Result<ChartRating
 }
 
 pub async fn pro_rate_chart(chart: i32, score: i16) -> Result<ChartRating> {
+    bail!("Phira Pro disabled");
     let client = Arc::clone(&SCORE_CLIENT.load());
     let response = pro_send(client, Method::PUT, &format!("/api/v1/charts/{chart}/rating"), Some(json!({ "score": score }))).await?;
     Ok(response.json().await?)
@@ -242,6 +225,7 @@ struct PlayerRank {
 ///
 /// 名次只统计私服（不含官服、不受 top20 限制）；该玩家在该谱面无成绩时后端返回 404。
 pub async fn pro_player_rank(chart: i32, player: i32, metric: &str) -> Result<Option<u32>> {
+    bail!("Phira Pro disabled");
     let path = format!("/api/v1/charts/{chart}/players/{player}/rank?metric={metric}");
     let response = pro_send_response(Arc::clone(&PRO_CLIENT.load()), Method::GET, &path, None).await?;
     if response.status() == StatusCode::NOT_FOUND {

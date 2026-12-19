@@ -624,7 +624,7 @@ impl SongScene {
             ldb_pro_rank: RankState::Loading,
             ldb_official_failed: false,
             ldb_pro_failed: false,
-            ldb_source: if id.is_none() { BoardSource::Local } else { BoardSource::Mixed },
+            ldb_source: if id.is_none() { BoardSource::Local } else { BoardSource::Official },
             ldb_controls: leaderboard_view::Controls::default(),
             ldb_account: get_data().me.as_ref().map(|it| it.id),
             ldb_btn: RectButton::new(),
@@ -662,14 +662,8 @@ impl SongScene {
 
             should_update: Arc::default(),
 
-            my_rating_task: if offline_mode {
-                None
-            } else {
-                id.map(|id| {
-                    let signed_in = get_data().me.is_some();
-                    Task::new(crate::client::pro_chart_rating(id, signed_in))
-                })
-            },
+            // Pro 评分服务已屏蔽。
+            my_rating_task: None,
             pro_rating_average: None,
             my_rate_score: None,
 
@@ -887,19 +881,11 @@ impl SongScene {
             _ => RankState::Loading,
         };
         self.ldb_official_task = Some(Task::new(leaderboard::load(id, mode, Origin::Official, me)));
-        self.ldb_pro_rank = match (me, mode) {
-            (None, _) => RankState::SignIn,
-            (_, 2) => RankState::Unsupported,
-            _ => RankState::Loading,
-        };
+        // Pro 榜已屏蔽，不再请求 Pro 名次。
+        self.ldb_pro_rank = RankState::NoRecord;
         if let Some(me) = me {
             if mode != 2 {
                 self.ldb_official_rank_task = Some(Task::new(leaderboard::load_official_rank(id, mode, me)));
-            }
-            self.ldb_pro_task = Some(Task::new(leaderboard::load(id, mode, Origin::Pro, Some(me))));
-            if mode != 2 {
-                let metric = if mode == 1 { "stdScore" } else { "score" };
-                self.ldb_rank_task = Some(Task::new(crate::client::pro_player_rank(id, me, metric)));
             }
         }
     }
@@ -1031,9 +1017,6 @@ impl SongScene {
         self.menu_options.clear();
         if self.local_path.as_ref().is_some_and(|it| !it.starts_with(':')) {
             self.menu_options.push("delete");
-        }
-        if self.info.id.is_some() {
-            self.menu_options.push("rate");
         }
         if let Some(local_path) = &self.local_path {
             self.menu_options.push("exercise");
@@ -1253,12 +1236,12 @@ impl SongScene {
             });
             let upload_fn: Option<UploadFn> = Some(Arc::new(move |score: UploadScore| {
                 Task::new(async move {
-                    let resp = crate::client::upload_official_score(&score).await?;
-                    RECORD_ID.store(resp.id, Ordering::Relaxed);
-                    leaderboard::invalidate(score.chart);
+                    let resp = crate::client::pro_upload_score(&score).await?;
+                    leaderboard::invalidate(id.unwrap_or(score.chart));
+                    RECORD_ID.store(resp.id as i32, Ordering::Relaxed);
                     Ok(RecordUpdateState {
                         best: resp.new_best,
-                        improvement: resp.improvement as i32,
+                        improvement: resp.improvement,
                     })
                 })
             }));
@@ -1400,9 +1383,9 @@ impl SongScene {
             self.ldb_local_revision = history::revision().wrapping_add(crate::replay::library::revision());
         }
         let source = match self.ldb_source {
-            BoardSource::Pro => 0,
-            BoardSource::Mixed => 1,
-            BoardSource::Local => 2,
+            BoardSource::Official => 0,
+            BoardSource::Local => 1,
+            BoardSource::Pro | BoardSource::Mixed => 0,
         };
         let layout = leaderboard_view::header(ui, width, height, &self.info.name, source, self.ldb_mode, rt, &mut self.ldb_controls);
         if local {
@@ -1436,15 +1419,14 @@ impl SongScene {
                 Rect::new(0.035, layout.ranks_y, width - 0.07, 0.135),
                 &tl!("ldb-my-ranks"),
                 &Self::ldb_rank_text(self.ldb_official_rank),
-                &Self::ldb_rank_text(self.ldb_pro_rank),
+                None,
             );
         }
         let pro_pending = self.ldb_pro_task.is_some();
         let official_pending = self.ldb_official_task.is_some();
         let pending = match self.ldb_source {
-            BoardSource::Pro => pro_pending,
-            BoardSource::Mixed => pro_pending || official_pending,
             BoardSource::Local => false,
+            _ => official_pending,
         };
         let note = if local {
             tl!("ldb-local-hint")
@@ -1452,14 +1434,10 @@ impl SongScene {
             tl!("ldb-offline-hint")
         } else if self.ldb_mode == 2 {
             tl!("ldb-accuracy-hint")
-        } else if self.ldb_source == BoardSource::Mixed && (self.ldb_pro_failed || self.ldb_official_failed) {
-            tl!("ldb-partial-hint")
         } else if pending {
             tl!("ldb-loading")
-        } else if self.ldb_source == BoardSource::Mixed {
-            tl!("ldb-mixed-hint")
         } else {
-            tl!("ldb-pro-hint")
+            tl!("ldb-mixed-hint")
         };
         leaderboard_view::note(ui, width, layout.note_y, &note);
         let list_height = (height - layout.list_y - 0.02).max(0.12);
@@ -1477,11 +1455,9 @@ impl SongScene {
                     tl!("ldb-loading")
                 } else if get_data().config.offline_mode {
                     tl!("ldb-offline-hint")
-                } else if self.ldb_source == BoardSource::Pro && self.ldb_account.is_none() {
+                } else if self.ldb_account.is_none() {
                     tl!("ldb-sign-in-hint")
-                } else if (self.ldb_source == BoardSource::Pro && self.ldb_pro_failed)
-                    || (self.ldb_source == BoardSource::Mixed && (self.ldb_official_failed || self.ldb_pro_failed))
-                {
+                } else if self.ldb_official_failed {
                     tl!("ldb-load-failed")
                 } else {
                     tl!("ldb-empty")
@@ -2056,9 +2032,6 @@ impl Scene for SongScene {
             Err(res) => res,
             Ok(rec) => {
                 self.fade_start = tm.now() as f32 + fade_in_time().unwrap_or_default();
-                if get_data().me.is_some() && self.my_rate_score == Some(0) && thread_rng().gen_ratio(2, 5) {
-                    self.rate_dialog.enter(tm.real_time() as _);
-                }
                 if let Some(record) = &mut self.record {
                     record.update(&rec);
                 } else {
@@ -2252,8 +2225,8 @@ impl Scene for SongScene {
                             match action {
                                 leaderboard_view::Action::Source(index) => {
                                     let source = match index {
-                                        0 => BoardSource::Pro,
-                                        1 => BoardSource::Mixed,
+                                        0 => BoardSource::Official,
+                                        1 => BoardSource::Local,
                                         _ => BoardSource::Local,
                                     };
                                     if self.ldb_source != source {
@@ -3408,7 +3381,7 @@ impl Scene for SongScene {
                 self.ldb_btn.set(ui, Rect::new(0.015, ui.top - s - 0.06, 0.65, s + 0.01));
             } else if self.info.id.is_some() {
                 let entry = Rect::new(r.x, r.y - 0.135, 0.41, 0.115);
-                leaderboard_view::rank_lines(ui, entry, "", &Self::ldb_rank_text(self.ldb_official_rank), &Self::ldb_rank_text(self.ldb_pro_rank));
+                leaderboard_view::rank_lines(ui, entry, "", &Self::ldb_rank_text(self.ldb_official_rank), None);
                 self.ldb_btn.set(ui, entry);
             } else {
                 let entry = Rect::new(r.x, r.y - 0.09, 0.3, 0.075);

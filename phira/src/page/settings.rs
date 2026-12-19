@@ -1207,11 +1207,6 @@ impl GeneralList {
             ui.fill_rect(r, (*self.icon_lang, r));
             self.lang_btn.render(ui, rr, t);
         }
-        item! {
-            render_title(ui, crate::license::management_label(), None);
-            self.authorization_btn.render_text(ui, rr, t, tl!("item-blacklist-open"), 0.5, false);
-        }
-
         #[cfg(not(any(target_os = "android", target_os = "ios", target_env = "ohos")))]
         item! {
             render_title(ui, tl!("item-app-icon"), Some(tl!("item-app-icon-window-sub")));

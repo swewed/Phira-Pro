@@ -54,7 +54,6 @@ use crate::{
     ui::{OffsetAnalysisPanel, OffsetPanelAction, OffsetPanelLabels, RectButton, TextPainter, Ui},
 };
 use anyhow::{bail, Context, Result};
-use chrono::{DateTime, Utc};
 use concat_string::concat_string;
 use inputbox::InputBox;
 use macroquad::{prelude::*, window::InternalGlContext};
@@ -562,11 +561,10 @@ impl SimpleRecord {
     }
 }
 
-/// 一局成绩的上传数据。
+/// 上传到 Phira Pro 私服（`api.phira.pro`）的一局成绩载荷。
 ///
-/// 保留原有字段以兼容旧调用与插件；官方 Phira 上传使用 `official_token` 与
-/// `chart_updated`。`notes` 与 `noteCount` 目前都取本局音符总数，其中 `noteCount`
-/// 是私服计算 `stdScore` 的分母（私服成绩上传已移除）。
+/// 字段名与私服契约一致（camelCase）。`notes` 与 `noteCount` 目前都取本局音符总数，
+/// 其中 `noteCount` 是服务端计算 `stdScore` 的分母。
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UploadScore {
@@ -584,12 +582,6 @@ pub struct UploadScore {
     pub accuracy: f32,
     pub full_combo: bool,
     pub note_count: i32,
-    /// 官方 `/play/upload` 请求里的 `chartUpdated`。
-    #[serde(skip)]
-    pub chart_updated: Option<DateTime<Utc>>,
-    /// 官方 `encode_record` 生成的原始 token；客户端上传时再做 base64。
-    #[serde(skip)]
-    pub official_token: Vec<u8>,
 }
 
 fn fmt_time(t: f32) -> String {
@@ -659,10 +651,6 @@ pub struct GameScene {
     pub gl: InternalGlContext<'static>,
     player: Option<BasicPlayer>,
     chart_format: ChartFormat,
-    /// SHA-256 of the original chart file, retained for official score uploads.
-    chart_hash: [u8; 32],
-    /// Non-fake note count of the original chart, before Pro-only modifications.
-    chart_note_count: u32,
     info_offset: f32,
     effects: Vec<Effect>,
     offset_analysis: OffsetAnalysisPanel,
@@ -888,7 +876,6 @@ impl GameScene {
         update_fn: Option<UpdateFn>,
         save_fn: Option<SaveFn>,
     ) -> Result<Self> {
-        crate::anti_cheat::reset();
         let ending_background = background.clone();
         let background = if (config.gameplay_background_blur - 0.5).abs() > 0.0001 {
             match fs.load_file(&info.illustration).await {
@@ -929,8 +916,6 @@ impl GameScene {
 
         tracing::info!("game loading: parse chart begins");
         let (mut chart, chart_bytes, chart_format) = Self::load_chart(fs.deref_mut(), &info).await?;
-        let chart_hash: [u8; 32] = Sha256::digest(&chart_bytes).into();
-        let chart_note_count: u32 = chart.lines.iter().map(|line| line.notes.iter().filter(|note| !note.fake).count() as u32).sum();
         info.format = Some(chart_format.clone());
         crate::extensions::chart_loaded(&chart, &info, &config, &chart_bytes);
         tracing::info!("game loading: chart parsed; preparing shaders and resources");
@@ -1108,8 +1093,6 @@ impl GameScene {
             gl: unsafe { get_internal_gl() },
             player,
             chart_format,
-            chart_hash,
-            chart_note_count,
             effects,
             info_offset,
 
@@ -2113,58 +2096,22 @@ impl Scene for GameScene {
                         && self.upload_fn.is_some()
                         && self.res.config.is_official_play(self.res.config.mods)
                     {
-                        match (self.res.info.id, self.player.as_ref()) {
-                            (Some(chart), Some(player)) => {
-                                let counts = [
-                                    result.counts[0] + result.counts[4],
-                                    result.counts[1],
-                                    result.counts[2],
-                                    result.counts[3],
-                                ];
-                                let (anticheat_u32, anticheat_flag1, anticheat_flag2) = crate::anti_cheat::snapshot();
-                                let token_input = crate::official_token::RecordInput {
-                                    player: player.id,
-                                    chart,
-                                    variance: crate::judge::timing_mean_square(
-                                        &result.offsets,
-                                        result.counts[3],
-                                        result.num_of_notes,
-                                    ),
-                                    mods: self.res.config.mods.bits() as u32,
-                                    max_combo: result.max_combo,
-                                    counts,
-                                    speed: self.res.config.speed,
-                                    chart_hash: self.chart_hash,
-                                    chart_note_count: self.chart_note_count,
-                                    judge_num_notes: result.num_of_notes,
-                                    judge_last_time: self.judge.last_time,
-                                    nonce: ::rand::random::<[u8; 3]>(),
-                                    anticheat_u32,
-                                    anticheat_flag1,
-                                    anticheat_flag2,
-                                };
-                                let official_token = crate::official_token::encode_record(&token_input);
-                                Some(UploadScore {
-                                    chart,
-                                    perfect: counts[0] as i32,
-                                    good: counts[1] as i32,
-                                    bad: counts[2] as i32,
-                                    miss: counts[3] as i32,
-                                    max_combo: result.max_combo as i32,
-                                    mods: self.res.config.mods.bits(),
-                                    notes: result.num_of_notes as i32,
-                                    speed: self.res.config.speed,
-                                    std: result.std,
-                                    score: result.score as i32,
-                                    accuracy: result.accuracy as f32,
-                                    full_combo: result.max_combo == result.num_of_notes,
-                                    note_count: result.num_of_notes as i32,
-                                    chart_updated: self.res.info.chart_updated.clone(),
-                                    official_token,
-                                })
-                            }
-                            _ => None,
-                        }
+                        self.res.info.id.map(|chart| UploadScore {
+                            chart,
+                            perfect: (result.counts[0] + result.counts[4]) as i32,
+                            good: result.counts[1] as i32,
+                            bad: result.counts[2] as i32,
+                            miss: result.counts[3] as i32,
+                            max_combo: result.max_combo as i32,
+                            mods: self.res.config.mods.bits(),
+                            notes: result.num_of_notes as i32,
+                            speed: self.res.config.speed,
+                            std: result.std,
+                            score: result.score as i32,
+                            accuracy: result.accuracy as f32,
+                            full_combo: result.max_combo == result.num_of_notes,
+                            note_count: result.num_of_notes as i32,
+                        })
                     } else {
                         None
                     };
@@ -2446,7 +2393,6 @@ impl Scene for GameScene {
     }
 
     fn touch(&mut self, tm: &mut TimeManager, touch: &Touch) -> Result<bool> {
-        crate::anti_cheat::on_input((tm.real_time() * 1000.0) as u32);
         if let Some(editor) = &mut self.pass_rate_editor {
             let was_playing = editor.playing;
             match editor.touch(touch, tm) {

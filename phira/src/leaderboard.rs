@@ -19,6 +19,7 @@ pub(super) enum Origin {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum BoardSource {
+    Official,
     Pro,
     Mixed,
     Local,
@@ -210,6 +211,14 @@ pub(super) async fn load_official_rank(chart: i32, mode: u8, player: i32) -> Res
 
 pub(super) fn select(official: &[Record], pro: &[Record], source: BoardSource, mode: u8, me: Option<i32>) -> Vec<LdbItem> {
     match source {
+        BoardSource::Official => {
+            let records = official
+                .iter()
+                .cloned()
+                .map(|it| (it, Origin::Official))
+                .collect();
+            rows(sorted(records, mode), mode, me, false)
+        }
         BoardSource::Pro => {
             let mut items = ranked(pro.to_vec(), mode, me, Origin::Pro);
             if mode == 2 {
@@ -247,7 +256,8 @@ pub(super) async fn load(chart: i32, mode: u8, origin: Origin, me: Option<i32>) 
     } else {
         let records = match origin {
             Origin::Official => official_board(chart, std, me).await?,
-            Origin::Pro => pro_board(chart, std).await?,
+            // Pro 服务在只读版本中完全禁用，不发起任何 Pro 请求。
+            Origin::Pro => bail!("Phira Pro disabled"),
         };
         let mut cache = CACHE.lock().unwrap();
         cache.retain(|_, (time, _)| time.elapsed() < Duration::from_secs(60));
