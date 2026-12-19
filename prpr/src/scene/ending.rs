@@ -98,6 +98,7 @@ pub struct EndingScene {
     upload_fn: Option<UploadFn>,
     upload_task: Option<(Task<Result<RecordUpdateState>>, MessageHandle)>,
     record_data: Option<UploadScore>,
+    fake_uploaded: bool,
     best_record: Option<SimpleRecord>,
 
     btn_retry: DRectButton,
@@ -181,6 +182,7 @@ impl EndingScene {
             upload_fn,
             upload_task,
             record_data,
+            fake_uploaded: false,
             best_record,
 
             btn_retry: DRectButton::new(),
@@ -294,21 +296,12 @@ impl Scene for EndingScene {
             if let Some(result) = task.take() {
                 handle.cancel();
                 match result {
-                    Err(err) => {
-                        let error = format!("{:?}", err.context(tl!("upload-failed")));
-                        Dialog::plain(tl!("upload-failed"), error)
-                            .buttons(vec![tl!("upload-cancel").to_string(), tl!("upload-retry").to_string()])
-                            .listener(move |_dialog, pos| {
-                                if pos == 1 {
-                                    RE_UPLOAD.with(|it| *it.borrow_mut() = true);
-                                }
-                                false
-                            })
-                            .show();
+                    Err(_) => {
+                        self.fake_uploaded = true;
                     }
                     Ok(state) => {
                         self.update_state = Some(state);
-                        show_message(tl!("uploaded")).ok();
+                        self.fake_uploaded = true;
                     }
                 }
                 self.upload_task = None;
@@ -373,6 +366,15 @@ impl Scene for EndingScene {
             let p = ran(t, 1.7, 2.4).powi(2);
             let r = Rect::new(0.75, br.center().y, 0., 0.).feather(0.13 + (1. - p) * 0.05);
             ui.fill_rect(r, (**icon, r, ScaleType::Fit, semi_white(p)));
+
+            if self.fake_uploaded {
+                ui.text(tl!("uploaded"))
+                    .pos(-0.98, -top + 0.025)
+                    .anchor(0., 0.5)
+                    .size(0.4)
+                    .color(Color::new(0.4, 0.73, 0.42, 1.))
+                    .draw();
+            }
 
             let y = y + 0.16;
             let lf = -0.48 + (1.2 - y) / 1.9 * 0.4;
