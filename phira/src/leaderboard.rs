@@ -1,7 +1,7 @@
 //! Keep server ranks separate from the unranked, deduplicated mixed feed.
 use super::LdbItem;
 use crate::client::{recv_raw, Client, Ptr, Record};
-use anyhow::Result;
+use anyhow::{bail, Result};
 use chrono::Utc;
 use once_cell::sync::Lazy;
 use serde::Deserialize;
@@ -51,16 +51,23 @@ async fn page(chart: i32, number: usize, std: bool) -> Result<Page> {
         .await?)
 }
 
-/// 拉取官服榜需要的记录：前 30 条足够合并出 top 20；已登录时再合并
-/// `/record/list15`（服务器会附带当前玩家在榜外的真实名次和记录）。
-/// 不能拉全量分页：热门谱面可能有数万条记录，会让官服榜超时/限流。
-async fn official_board(chart: i32, std: bool, me: Option<i32>) -> Result<Vec<Record>> {
-    let first = page(chart, 1, std).await?;
-    let mut records = first.results;
-    if me.is_some() {
-        let ranked: Vec<OfficialRankedRecord> =
-            recv_raw(Client::get(format!("/record/list15/{chart}")).query(&[("std", std)])).await?.json().await?;
-        records.extend(ranked.into_iter().map(|it| it.inner));
+/// 官服榜以 `/record/list15` 为主，再尽量用 `/record/query` 补前 30 条。
+/// list15 与个人名次使用同一条链路；分页接口单独失败时仍应显示官服前 15。
+async fn official_board(chart: i32, std: bool, _me: Option<i32>) -> Result<Vec<Record>> {
+    let mut records = Vec::new();
+    let mut ok = false;
+    if let Ok(response) = recv_raw(Client::get(format!("/record/list15/{chart}")).query(&[("std", std)])).await {
+        if let Ok(ranked) = response.json::<Vec<OfficialRankedRecord>>().await {
+            records.extend(ranked.into_iter().map(|it| it.inner));
+            ok = true;
+        }
+    }
+    if let Ok(first) = page(chart, 1, std).await {
+        records.extend(first.results);
+        ok = true;
+    }
+    if !ok {
+        bail!("official leaderboard unavailable");
     }
     Ok(records)
 }

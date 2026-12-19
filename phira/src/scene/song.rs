@@ -624,7 +624,7 @@ impl SongScene {
             ldb_pro_rank: RankState::Loading,
             ldb_official_failed: false,
             ldb_pro_failed: false,
-            ldb_source: if id.is_none() { BoardSource::Local } else { BoardSource::Pro },
+            ldb_source: if id.is_none() { BoardSource::Local } else { BoardSource::Mixed },
             ldb_controls: leaderboard_view::Controls::default(),
             ldb_account: get_data().me.as_ref().map(|it| it.id),
             ldb_btn: RectButton::new(),
