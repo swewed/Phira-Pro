@@ -63,7 +63,8 @@ struct Status {
 
 impl Status {
     fn authorized(&self) -> bool {
-        self.account == "active" && self.device == "bound"
+        // 激活码/设备绑定校验已屏蔽；不依赖账号状态或设备绑定。
+        true
     }
 }
 
